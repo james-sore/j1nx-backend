@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: j1nx-backend
+    runtime: node
+    plan: free
+    buildCommand: "echo no build"
+    startCommand: "node server.js"
+    envVars:
+      - key: SECRET
+        generateValue: true
