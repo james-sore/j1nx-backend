@@ -6,7 +6,9 @@ const PORT = process.env.PORT || 3000;
 const SECRET = process.env.SECRET || "";
 const TTL_MS = 5000;           // a player disappears if they stop reporting for 5 s
 const MAX_PER_ROOM = 24;
-const MAX_BODY = 4096;
+const MAX_BODY = 8192;
+const VERSION = 2;            // 2 = knows about dogfight events (hits, missiles, kills)
+const EV_TTL_MS = 4000;
 const rooms = new Map();       // room -> Map(id -> {name, s, t})
 const hits = new Map();        // ip -> {n, t}
 
@@ -36,7 +38,13 @@ const clean = (s) => ({
   p: vec(s.p), up: vec(s.up), yaw: num(s.yaw, 100), pi: num(s.pi, 10), ro: num(s.ro, 10), st: num(s.st, 10),
   v: num(s.v, 2000), vx: num(s.vx, 2000), vy: num(s.vy, 2000), vz: num(s.vz, 2000),
   L: !!s.L, E: !!s.E, SP: !!s.SP, pa: Math.max(1, Math.min(20, Math.floor(num(s.pa, 100)) || 1)), dr: !!s.dr,
+  hp: Math.max(0, Math.min(1000, num(s.hp, 2000))), pv: s.pv !== false, fi: !!s.fi,
 });
+const KINDS = new Set(["hit", "msl", "dead"]);
+const cleanEv = (arr) => Array.isArray(arr) ? arr.slice(0, 12).filter((e) => e && typeof e === "object" && KINDS.has(e.k)).map((e) => ({
+  k: e.k, to: String(e.to || "").slice(0, 16), by: String(e.by || "").slice(0, 16), d: Math.max(0, Math.min(500, num(e.d, 1000))),
+  seq: Math.floor(num(e.seq, 1e9)), bn: String(e.bn || "").slice(0, 24), vn: String(e.vn || "").slice(0, 24),
+})) : [];
 
 function sweep() {
   const now = Date.now();
@@ -75,9 +83,15 @@ http.createServer((req, res) => {
     let m = rooms.get(room);
     if (!m) { m = new Map(); rooms.set(room, m); }
     if (!m.has(id) && m.size >= MAX_PER_ROOM) return send(429, { error: "room full" });
-    m.set(id, { name: String(d.name || "player").slice(0, 24), s: d.s && typeof d.s === "object" ? clean(d.s) : null, t: Date.now() });
-    const cars = [];
-    for (const [pid, p] of m) if (pid !== id && p.s) cars.push({ id: pid, name: p.name, s: p.s });
-    send(200, { cars });
+    const ev = cleanEv(d.ev);
+    m.set(id, { name: String(d.name || "player").slice(0, 24), s: d.s && typeof d.s === "object" ? clean(d.s) : null, t: Date.now(), ev, evT: ev.length ? Date.now() : 0 });
+    const cars = [], events = [];
+    const now = Date.now();
+    for (const [pid, p] of m) {
+      if (pid === id) continue;
+      if (p.s) cars.push({ id: pid, name: p.name, s: p.s });
+      if (p.ev && p.ev.length && now - p.evT < EV_TTL_MS) for (const e of p.ev) events.push({ from: pid, name: p.name, e });
+    }
+    send(200, { ver: VERSION, cars, ev: events });
   });
-}).listen(PORT, () => console.log("J1NX car relay listening on :" + PORT));
+}).listen(PORT, () => console.log("J1NX relay v2 (cars, jets, dogfights) listening on :" + PORT));
